@@ -69,6 +69,13 @@ class _HomePageState extends State<HomePage> {
       geminiApiKey: geminiKey,
       openaiApiKey: openAiKey,
     );
+    // Keep the share service's copy of the key in step on every launch: an
+    // install that already had a key saved (before this version) never passes
+    // through the save paths, and the service cannot read secure storage.
+    if (geminiKey.trim().isNotEmpty) {
+      await widget.overlay.storeWorkerKey(geminiKey);
+    }
+
     final items = await widget.transcripts.list();
     if (!mounted) return;
     setState(() {

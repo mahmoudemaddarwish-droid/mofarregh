@@ -60,8 +60,12 @@ class NativeTranscriber(
 
         val apiKey = WorkerKeyStore.read(context)
         if (apiKey.isBlank()) {
+            // The service cannot read the app's secure storage, so this means
+            // the app has not run since the key was saved (or there is no key
+            // yet). Opening the app once syncs it.
             throw TranscribeException(
-                "محتاج مفتاح Gemini — افتح مُفرِّغ وضيفه من الإعدادات.",
+                "الخدمة مش لاقية المفتاح. افتح مُفرِّغ مرة واحدة وهو هيتزامن لوحده، " +
+                    "ولو المفتاح مش محطوط أصلًا ضيفه من الإعدادات.",
             )
         }
 
