@@ -16,6 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class TranscribeException(message: String) : Exception(message)
 
+/** The server asked us to come back later (rate limit, temporary failure). */
+class RetryableException(val userMessage: String) : Exception(userMessage)
+
 /**
  * Transcribes one shared recording without any Dart engine: the whole job runs
  * here, in the foreground service, so it works even though the app never opens.
@@ -113,7 +116,10 @@ class NativeTranscriber(
             val message = when {
                 cancelled.get() -> TIMEOUT_MESSAGE
                 error is TranscribeException -> error.message ?: "فشل غير معروف"
+                error is RetryableException -> error.userMessage
+                error is java.net.UnknownHostException -> networkMessage(error)
                 error is java.net.SocketTimeoutException -> TIMEOUT_MESSAGE
+                error is java.io.IOException -> networkMessage(error)
                 else -> "خطأ غير متوقع: ${error.message ?: error.javaClass.simpleName}"
             }
             record.put("status", "failed").put("error", message)
@@ -138,7 +144,7 @@ class NativeTranscriber(
                 JSONObject().put("mimeType", mimeType).put("data", encoded),
             )
         } else {
-            val uri = upload(apiKey, audio, mimeType)
+            val uri = withRetry { upload(apiKey, audio, mimeType) }
             JSONObject().put(
                 "fileData",
                 JSONObject().put("mimeType", mimeType).put("fileUri", uri),
@@ -146,7 +152,7 @@ class NativeTranscriber(
         }
 
         onProgress("جاري التفريغ…")
-        return generate(apiKey, audioPart, settings)
+        return withRetry { generate(apiKey, audioPart, settings) }
     }
 
     private fun upload(apiKey: String, audio: File, mimeType: String): String {
@@ -297,6 +303,48 @@ class NativeTranscriber(
         return text
     }
 
+    // ---- retries -----------------------------------------------------------
+
+    /**
+     * DNS hiccups, a dropped connection or a slow mobile network are normal on
+     * a phone, so the request is retried a couple of times before the sheet
+     * shows anything. Server rejections (a bad key, an empty file) are not
+     * retried: they will fail the same way every time.
+     */
+    private fun <T> withRetry(block: () -> T): T {
+        var attempt = 0
+        var networkError: Exception? = null
+        var serverMessage: String? = null
+        while (attempt < MAX_ATTEMPTS) {
+            checkCancelled()
+            try {
+                return block()
+            } catch (error: TranscribeException) {
+                throw error
+            } catch (error: RetryableException) {
+                serverMessage = error.userMessage
+            } catch (error: IOException) {
+                networkError = error
+            }
+            attempt++
+            if (attempt >= MAX_ATTEMPTS) break
+            onProgress("الشبكة قطعت — بحاول تاني…")
+            Thread.sleep(RETRY_DELAYS_MS[attempt - 1])
+        }
+        if (serverMessage != null) throw TranscribeException(serverMessage!!)
+        throw TranscribeException(networkMessage(networkError))
+    }
+
+    private fun networkMessage(error: Exception?): String {
+        return when (error) {
+            is java.net.UnknownHostException ->
+                "مفيش إنترنت أو الـDNS مش شغال — جرّب واي فاي تاني أو اقفل الـVPN."
+            is java.net.SocketTimeoutException ->
+                "الشبكة بطيئة ومردّتش في الوقت — جرّب تاني على شبكة أحسن."
+            else -> "الشبكة قطعت أثناء الرفع — جرّب تاني."
+        }
+    }
+
     // ---- plumbing ----------------------------------------------------------
 
     private fun open(url: String): HttpURLConnection {
@@ -310,7 +358,11 @@ class NativeTranscriber(
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) throw TranscribeException(describeHttpError(code, body))
+        if (code !in 200..299) {
+            val message = describeHttpError(code, body)
+            if (code == 429 || code >= 500) throw RetryableException(message)
+            throw TranscribeException(message)
+        }
         return body
     }
 
@@ -450,6 +502,8 @@ class NativeTranscriber(
         private const val MODEL = "gemini-transcribe-1"
         private const val ENGINE_GEMINI = "gemini"
         private const val INLINE_LIMIT_BYTES = 18L * 1024 * 1024
+        private const val MAX_ATTEMPTS = 3
+        private val RETRY_DELAYS_MS = longArrayOf(1_500, 4_000)
         private const val CHUNK_BYTES = 8L * 1024 * 1024
         private const val PREFS = "share_permissions"
         const val KEY_DATA_ROOT = "data_root"
