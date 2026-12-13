@@ -1,6 +1,7 @@
 package com.mahmoud.mofarregh
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,6 +91,7 @@ class NativeTranscriber(
 
         onProgress("جاري تجهيز الملف…")
         source.copyTo(audioFile, overwrite = true)
+        checkPlayable(audioFile)
 
         val record = JSONObject()
             .put("id", id)
@@ -152,7 +154,47 @@ class NativeTranscriber(
         }
 
         onProgress("جاري التفريغ…")
-        return withRetry { generate(apiKey, audioPart, settings) }
+        var text = withRetry { generate(apiKey, audioPart, settings, prompt = null) }
+        if (text.isBlank()) {
+            // Short WhatsApp voice notes sometimes come back with no text at
+            // all. One more try, this time asking for the words outright.
+            onProgress("بحاول تاني بمطالبة أوضح…")
+            text = withRetry { generate(apiKey, audioPart, settings, prompt = RETRY_PROMPT) }
+        }
+        if (text.isBlank()) throw TranscribeException(NO_SPEECH_MESSAGE)
+        return text
+    }
+
+    /**
+     * A WhatsApp note that never recorded anything is not worth an upload: too
+     * small to hold speech, or shorter than a second of audio.
+     */
+    private fun checkPlayable(audio: File) {
+        if (audio.length() < MIN_BYTES) {
+            throw TranscribeException(TINY_MESSAGE)
+        }
+        val duration = durationMillis(audio)
+        if (duration in 1L..999L) {
+            throw TranscribeException(TINY_MESSAGE)
+        }
+    }
+
+    /** Best effort: 0 when the container cannot be read, which is not fatal. */
+    private fun durationMillis(audio: File): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(audio.absolutePath)
+            val value = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            value?.toLongOrNull() ?: 0L
+        } catch (error: Exception) {
+            0L
+        } finally {
+            try {
+                retriever.release()
+            } catch (error: Exception) {
+                // Nothing to release.
+            }
+        }
     }
 
     private fun upload(apiKey: String, audio: File, mimeType: String): String {
@@ -240,18 +282,25 @@ class NativeTranscriber(
         }
     }
 
-    private fun generate(apiKey: String, audioPart: JSONObject, settings: Settings): String {
+    private fun generate(
+        apiKey: String,
+        audioPart: JSONObject,
+        settings: Settings,
+        prompt: String?,
+    ): String {
         val transcriptionConfig = JSONObject()
             .put("mode", if (settings.smartMode) "SMART" else "VERBATIM")
         if (settings.languageHint != "auto") {
             transcriptionConfig.put("languageCodes", JSONArray().put(settings.languageHint))
         }
+        val parts = JSONArray()
+        if (prompt != null) parts.put(JSONObject().put("text", prompt))
+        parts.put(audioPart)
+
         val body = JSONObject()
             .put(
                 "contents",
-                JSONArray().put(
-                    JSONObject().put("parts", JSONArray().put(audioPart)),
-                ),
+                JSONArray().put(JSONObject().put("parts", parts)),
             )
             .put(
                 "generationConfig",
@@ -298,7 +347,6 @@ class NativeTranscriber(
         if (text.isEmpty()) {
             val block = decoded.optJSONObject("promptFeedback")?.optString("blockReason")
             if (!block.isNullOrEmpty()) throw TranscribeException("الطلب اترفض: $block")
-            throw TranscribeException("الخدمة رجّعت نص فاضي.")
         }
         return text
     }
@@ -497,6 +545,12 @@ class NativeTranscriber(
 
     companion object {
         const val TIMEOUT_MESSAGE = "خد وقت أطول من المتوقع — التفريغ ما كملش. جرّب تاني."
+        const val NO_SPEECH_MESSAGE =
+            "المقطع ده مش طالع منه كلام واضح — جرّب ترفعه من التطبيق، أو اتأكد إن الصوت مسموع فيه."
+        const val TINY_MESSAGE = "الملف صغير جدًا (أقل من ٣ كيلو) — غالبًا مش فيه تسجيل."
+        private const val MIN_BYTES = 3 * 1024
+        private const val RETRY_PROMPT =
+            "فرّغ الكلام اللي في الملف الصوتي ده حرفيًا. لو مفيش كلام مسموع اكتب: [مفيش كلام]"
 
         private const val BASE = "https://generativelanguage.googleapis.com"
         private const val MODEL = "gemini-transcribe-1"
