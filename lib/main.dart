@@ -10,6 +10,7 @@ import 'data/settings_store.dart';
 import 'data/transcript_store.dart';
 import 'services/audio_picker.dart';
 import 'services/audio_store.dart';
+import 'services/overlay_controller.dart';
 import 'services/share_source.dart';
 
 Future<void> main() async {
@@ -30,6 +31,7 @@ Future<void> main() async {
       audioStore: FileAudioStore(audioDirectory),
       keyStore: SecureKeyStore(),
       shareSource: PlatformShareSource(),
+      overlay: PlatformOverlayController(),
     ),
   );
 }

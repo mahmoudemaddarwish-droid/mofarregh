@@ -1,13 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/settings_store.dart';
+import '../services/overlay_controller.dart';
 import '../models/settings.dart';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.settings, required this.store});
+  const SettingsPage({
+    super.key,
+    required this.settings,
+    required this.store,
+    this.overlay = const NoOverlayController(),
+  });
 
   final AppSettings settings;
   final SettingsStore store;
+  final OverlayController overlay;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -130,6 +137,24 @@ class _SettingsPageState extends State<SettingsPage> {
               labelText: 'اسم الموديل',
               helperText: 'Groq: whisper-large-v3-turbo · OpenAI: gpt-transcribe',
               border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text('الطبقة العائمة', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              leading: const Icon(Icons.picture_in_picture_alt_outlined),
+              title: const Text('اعرض النص فوق واتساب'),
+              subtitle: const Text(
+                'بتظهر كارت صغير فيه حالة التفريغ وبعدها النص، مع نسخ وقفل. '
+                'محتاجة صلاحية "الظهور فوق التطبيقات" من إعدادات أندرويد.',
+              ),
+              trailing: TextButton(
+                onPressed: () => widget.overlay.requestPermission(),
+                child: const Text('الصلاحية'),
+              ),
             ),
           ),
           const SizedBox(height: 24),

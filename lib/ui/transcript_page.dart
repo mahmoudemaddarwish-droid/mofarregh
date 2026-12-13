@@ -9,6 +9,7 @@ import '../models/settings.dart';
 import '../models/transcript.dart';
 import '../services/audio_store.dart';
 import '../services/engine_factory.dart';
+import '../services/overlay_controller.dart';
 import '../services/transcription_engine.dart';
 import '../services/transcription_runner.dart';
 import '../util/format.dart';
@@ -20,6 +21,7 @@ class TranscriptPage extends StatefulWidget {
     required this.settings,
     required this.store,
     required this.audioStore,
+    this.overlay = const NoOverlayController(),
     this.engineBuilder,
   });
 
@@ -27,6 +29,7 @@ class TranscriptPage extends StatefulWidget {
   final AppSettings settings;
   final TranscriptStore store;
   final AudioStore audioStore;
+  final OverlayController overlay;
   final EngineBuilder? engineBuilder;
 
   @override
@@ -58,6 +61,13 @@ class _TranscriptPageState extends State<TranscriptPage> {
       _progress = const EngineProgress('بدء التفريغ', 0);
     });
 
+    // The floating card is the point of the share flow: the user is still in
+    // WhatsApp, so show state there when the permission allows it.
+    final overlayAvailable = await widget.overlay.canDraw();
+    if (overlayAvailable) {
+      await widget.overlay.show('جاري التفريغ…');
+    }
+
     final engine = (widget.engineBuilder ?? buildEngine)(widget.settings);
     final runner = TranscriptionRunner(
       store: widget.store,
@@ -70,6 +80,12 @@ class _TranscriptPageState extends State<TranscriptPage> {
         _transcript,
         onProgress: (progress) {
           if (mounted) setState(() => _progress = progress);
+          final percent = progress.fraction;
+          widget.overlay.update(
+            percent == null
+                ? progress.stage
+                : '${progress.stage} ${(percent * 100).round()}%',
+          );
         },
       );
       if (!mounted) return;
@@ -78,6 +94,9 @@ class _TranscriptPageState extends State<TranscriptPage> {
         _busy = false;
         _progress = null;
       });
+      if (overlayAvailable) {
+        await widget.overlay.update(updated.text);
+      }
     } on EngineException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -85,6 +104,9 @@ class _TranscriptPageState extends State<TranscriptPage> {
         _progress = null;
         _error = error.message;
       });
+      if (overlayAvailable) {
+        await widget.overlay.update('فشل: ${error.message}');
+      }
     }
   }
 

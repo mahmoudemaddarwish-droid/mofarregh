@@ -10,6 +10,7 @@ import 'package:mofarregh/models/settings.dart';
 import 'package:mofarregh/models/transcript.dart';
 import 'package:mofarregh/services/audio_picker.dart';
 import 'package:mofarregh/services/audio_store.dart';
+import 'package:mofarregh/services/overlay_controller.dart';
 import 'package:mofarregh/services/share_source.dart';
 import 'package:mofarregh/services/transcription_engine.dart';
 
@@ -52,6 +53,31 @@ class _FakeShareSource implements ShareSource {
 
   @override
   Stream<PickedAudio> shares() => const Stream.empty();
+}
+
+class _FakeOverlay implements OverlayController {
+  final List<String> messages = [];
+  bool shown = false;
+  bool hidden = false;
+
+  @override
+  Future<bool> canDraw() async => true;
+
+  @override
+  Future<void> requestPermission() async {}
+
+  @override
+  Future<bool> show(String text) async {
+    shown = true;
+    messages.add(text);
+    return true;
+  }
+
+  @override
+  Future<void> update(String text) async => messages.add(text);
+
+  @override
+  Future<void> hide() async => hidden = true;
 }
 
 class _FakeEngine implements TranscriptionEngine {
@@ -126,6 +152,7 @@ void main() {
     TranscriptionEngine? customEngine,
     ShareSource shareSource = const NoShareSource(),
     Future<int> Function(String key)? keyValidator,
+    OverlayController? overlay,
   }) async {
     keyStore = InMemoryKeyStore(
       gemini: settings.geminiApiKey,
@@ -140,6 +167,7 @@ void main() {
         keyStore: keyStore,
         keyValidator: keyValidator,
         shareSource: shareSource,
+        overlay: overlay ?? const NoOverlayController(),
         engineBuilder: (settings, {client}) => customEngine ?? engine,
       ),
     );
@@ -267,6 +295,22 @@ void main() {
     expect(saved, hasLength(1));
     expect(saved.single.status, TranscriptStatus.done);
     expect(engine.calls, 1);
+  });
+
+  testWidgets('the floating card follows the transcription', (tester) async {
+    final overlay = _FakeOverlay();
+    await pumpApp(
+      tester,
+      const AppSettings(geminiApiKey: 'test-key'),
+      overlay: overlay,
+    );
+
+    await openImportSheet(tester);
+    await pickFile(tester);
+
+    expect(overlay.shown, isTrue);
+    expect(overlay.messages.first, contains('جاري التفريغ'));
+    expect(overlay.messages.last, 'ده نص تجريبي للمحاضرة');
   });
 
   testWidgets('an existing transcript opens from the list', (tester) async {

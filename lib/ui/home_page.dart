@@ -11,6 +11,7 @@ import '../models/transcript.dart';
 import '../services/audio_picker.dart';
 import '../services/audio_store.dart';
 import '../services/engine_factory.dart';
+import '../services/overlay_controller.dart';
 import '../services/share_source.dart';
 import '../services/transcription_engine.dart';
 import '../util/audio_format.dart';
@@ -29,6 +30,7 @@ class HomePage extends StatefulWidget {
     required this.keyStore,
     this.shareSource = const NoShareSource(),
     this.keyValidator,
+    this.overlay = const NoOverlayController(),
     this.engineBuilder,
   });
 
@@ -39,6 +41,7 @@ class HomePage extends StatefulWidget {
   final KeyStore keyStore;
   final ShareSource shareSource;
   final Future<int> Function(String key)? keyValidator;
+  final OverlayController overlay;
   final EngineBuilder? engineBuilder;
 
   @override
@@ -121,7 +124,11 @@ class _HomePageState extends State<HomePage> {
     final updated = await Navigator.of(context).push<AppSettings>(
       MaterialPageRoute(
         builder: (_) =>
-            SettingsPage(settings: _settings, store: widget.settingsStore),
+            SettingsPage(
+          settings: _settings,
+          store: widget.settingsStore,
+          overlay: widget.overlay,
+        ),
       ),
     );
     if (updated != null) {
@@ -311,6 +318,7 @@ class _HomePageState extends State<HomePage> {
           settings: _settings,
           store: widget.transcripts,
           audioStore: widget.audioStore,
+          overlay: widget.overlay,
           engineBuilder: widget.engineBuilder,
         ),
       ),

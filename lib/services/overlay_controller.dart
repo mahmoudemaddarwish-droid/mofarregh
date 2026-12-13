@@ -1,0 +1,95 @@
+import 'package:flutter/services.dart';
+
+/// The floating card shown over other apps (WhatsApp, the file manager).
+///
+/// Android only. Every call is best-effort: a missing permission or a missing
+/// plugin must never break the transcription flow, so failures are swallowed
+/// and the in-app screen stays the fallback.
+abstract class OverlayController {
+  Future<bool> canDraw();
+  Future<void> requestPermission();
+  Future<bool> show(String text);
+  Future<void> update(String text);
+  Future<void> hide();
+}
+
+class NoOverlayController implements OverlayController {
+  const NoOverlayController();
+
+  @override
+  Future<bool> canDraw() async => false;
+
+  @override
+  Future<void> requestPermission() async {}
+
+  @override
+  Future<bool> show(String text) async => false;
+
+  @override
+  Future<void> update(String text) async {}
+
+  @override
+  Future<void> hide() async {}
+}
+
+class PlatformOverlayController implements OverlayController {
+  PlatformOverlayController({MethodChannel? channel})
+    : _channel = channel ?? const MethodChannel('mofarregh/overlay');
+
+  final MethodChannel _channel;
+
+  @override
+  Future<bool> canDraw() async {
+    try {
+      return await _channel.invokeMethod<bool>('canDraw') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> requestPermission() async {
+    try {
+      await _channel.invokeMethod<void>('requestPermission');
+    } on MissingPluginException {
+      // Not an Android build.
+    } on PlatformException {
+      // Ignore: the user can still use the in-app screen.
+    }
+  }
+
+  @override
+  Future<bool> show(String text) async {
+    try {
+      return await _channel.invokeMethod<bool>('show', {'text': text}) ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> update(String text) async {
+    try {
+      await _channel.invokeMethod<void>('update', {'text': text});
+    } on MissingPluginException {
+      // Ignore.
+    } on PlatformException {
+      // Ignore.
+    }
+  }
+
+  @override
+  Future<void> hide() async {
+    try {
+      await _channel.invokeMethod<void>('hide');
+    } on MissingPluginException {
+      // Ignore.
+    } on PlatformException {
+      // Ignore.
+    }
+  }
+}

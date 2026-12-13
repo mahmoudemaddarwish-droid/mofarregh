@@ -2,43 +2,95 @@ package com.mahmoud.mofarregh
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /**
- * Receives audio shared from other apps (WhatsApp voice notes and documents,
- * Files, players) and hands the Dart side a real file path.
+ * Bridges three Android things to Dart:
+ *  - audio shared from other apps (WhatsApp voice notes and documents)
+ *  - the floating overlay permission and service
  *
  * The `content://` URI is only readable through the ContentResolver, so the
  * bytes are copied into the app cache here. Nothing is uploaded from here; the
  * Dart side decides what to do and asks the user before spending anything.
  */
 class MainActivity : FlutterActivity() {
-    private var channel: MethodChannel? = null
+    private var shareChannel: MethodChannel? = null
+    private var overlayChannel: MethodChannel? = null
     private val pending = mutableListOf<Map<String, Any?>>()
     private var initialConsumed = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
-        channel = methodChannel
-        methodChannel.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "initialShare" -> {
-                    if (!initialConsumed) {
-                        initialConsumed = true
-                        collectFromIntent(intent)
+
+        shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL)
+            .also { channel ->
+                channel.setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "initialShare" -> {
+                            if (!initialConsumed) {
+                                initialConsumed = true
+                                collectFromIntent(intent)
+                            }
+                            result.success(pending.toList())
+                            pending.clear()
+                        }
+                        else -> result.notImplemented()
                     }
-                    result.success(pending.toList())
-                    pending.clear()
                 }
-                else -> result.notImplemented()
             }
+
+        overlayChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OVERLAY_CHANNEL)
+            .also { channel ->
+                channel.setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "canDraw" -> result.success(Settings.canDrawOverlays(this))
+                        "requestPermission" -> {
+                            openOverlaySettings()
+                            result.success(null)
+                        }
+                        "show" -> {
+                            val text = call.argument<String>("text").orEmpty()
+                            result.success(startOverlay(text))
+                        }
+                        "update" -> {
+                            OverlayService.updateText(call.argument<String>("text").orEmpty())
+                            result.success(null)
+                        }
+                        "hide" -> {
+                            stopService(Intent(this, OverlayService::class.java))
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                }
+            }
+    }
+
+    private fun openOverlaySettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName"),
+        )
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+    }
+
+    private fun startOverlay(text: String): Boolean {
+        if (!Settings.canDrawOverlays(this)) return false
+        val intent = Intent(this, OverlayService::class.java).putExtra(OverlayService.EXTRA_TEXT, text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
         }
+        return true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,8 +103,8 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
         val before = pending.size
         collectFromIntent(intent)
-        if (pending.size > before && channel != null) {
-            channel?.invokeMethod("share", pending.toList())
+        if (pending.size > before && shareChannel != null) {
+            shareChannel?.invokeMethod("share", pending.toList())
             pending.clear()
         }
     }
@@ -105,6 +157,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private companion object {
-        const val CHANNEL = "mofarregh/share"
+        const val SHARE_CHANNEL = "mofarregh/share"
+        const val OVERLAY_CHANNEL = "mofarregh/overlay"
     }
 }
