@@ -77,6 +77,12 @@ class _FakeOverlay implements OverlayController {
 
   @override
   Future<void> hide() async => hidden = true;
+
+  @override
+  Future<void> setDataRoot(String path) async {}
+
+  @override
+  Future<void> storeWorkerKey(String key) async {}
 }
 
 class _FakeEngine implements TranscriptionEngine {
@@ -159,7 +165,7 @@ void main() {
     await tester.pumpWidget(
       MofarreghApp(
         transcripts: transcripts,
-        settingsStore: InMemorySettingsStore(settings),
+        settingsStore: InMemorySettingsStore(settings.copyWith(setupDone: true)),
         audioPicker: _FakePicker('/picked/lecture.mp3'),
         audioStore: audioStore,
         keyStore: keyStore,
@@ -246,6 +252,14 @@ void main() {
     await _settle(tester);
     await tester.tap(find.text('تحقق واحفظ'));
     await _settle(tester);
+
+    // The one-time permission setup follows the key; a real user dismisses it
+    // the same way before landing on the list.
+    final finishSetup = find.text('تمام، كمّل');
+    if (finishSetup.evaluate().isNotEmpty) {
+      await tester.tap(finishSetup);
+      await _settle(tester);
+    }
 
     expect(await keyStore.readGeminiKey(), 'AIza-test-key');
     expect(find.text('مفيش تفريغات لسه'), findsOneWidget);

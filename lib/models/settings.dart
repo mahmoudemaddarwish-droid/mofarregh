@@ -19,6 +19,7 @@ class AppSettings {
     this.openaiModel = 'whisper-large-v3-turbo',
     this.languageHint = 'auto',
     this.smartMode = false,
+    this.setupDone = false,
   });
 
   final String engineId;
@@ -35,6 +36,10 @@ class AppSettings {
   /// edit yourself.
   final bool smartMode;
 
+  /// True once the first-run setup (key + the three permissions) has been
+  /// shown, so the app never asks for it again.
+  final bool setupDone;
+
   AppSettings copyWith({
     String? engineId,
     String? geminiApiKey,
@@ -43,6 +48,7 @@ class AppSettings {
     String? openaiModel,
     String? languageHint,
     bool? smartMode,
+    bool? setupDone,
   }) {
     return AppSettings(
       engineId: engineId ?? this.engineId,
@@ -52,6 +58,7 @@ class AppSettings {
       openaiModel: openaiModel ?? this.openaiModel,
       languageHint: languageHint ?? this.languageHint,
       smartMode: smartMode ?? this.smartMode,
+      setupDone: setupDone ?? this.setupDone,
     );
   }
 
@@ -63,6 +70,7 @@ class AppSettings {
     'openaiModel': openaiModel,
     'languageHint': languageHint,
     'smartMode': smartMode,
+    'setupDone': setupDone,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -75,6 +83,7 @@ class AppSettings {
       openaiModel: (json['openaiModel'] as String?) ?? 'whisper-large-v3-turbo',
       languageHint: (json['languageHint'] as String?) ?? 'auto',
       smartMode: (json['smartMode'] as bool?) ?? false,
+      setupDone: (json['setupDone'] as bool?) ?? false,
     );
   }
 

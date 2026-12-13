@@ -15,6 +15,14 @@ abstract class OverlayController {
   Future<bool> show(String text);
   Future<void> update(String text);
   Future<void> hide();
+
+  /// Tells the native side where the app keeps its transcripts, so the share
+  /// service can write a finished transcript without a Dart engine.
+  Future<void> setDataRoot(String path) async {}
+
+  /// Hands the API key to the share service, encrypted with an Android
+  /// Keystore key. The app keeps its own copy in secure storage.
+  Future<void> storeWorkerKey(String key) async {}
 }
 
 class NoOverlayController implements OverlayController {
@@ -48,6 +56,12 @@ class NoOverlayController implements OverlayController {
 
   @override
   Future<void> hide() async {}
+
+  @override
+  Future<void> setDataRoot(String path) async {}
+
+  @override
+  Future<void> storeWorkerKey(String key) async {}
 }
 
 class PlatformOverlayController implements OverlayController {
@@ -150,6 +164,28 @@ class PlatformOverlayController implements OverlayController {
       await _channel.invokeMethod<void>('hide');
     } on MissingPluginException {
       // Ignore.
+    } on PlatformException {
+      // Ignore.
+    }
+  }
+
+  @override
+  Future<void> setDataRoot(String path) async {
+    try {
+      await _channel.invokeMethod<void>('setDataRoot', {'path': path});
+    } on MissingPluginException {
+      // Not an Android build.
+    } on PlatformException {
+      // Ignore.
+    }
+  }
+
+  @override
+  Future<void> storeWorkerKey(String key) async {
+    try {
+      await _channel.invokeMethod<void>('storeKey', {'key': key});
+    } on MissingPluginException {
+      // Not an Android build.
     } on PlatformException {
       // Ignore.
     }

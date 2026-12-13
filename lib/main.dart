@@ -22,6 +22,11 @@ Future<void> main() async {
   await audioDirectory.create(recursive: true);
   await transcriptsDirectory.create(recursive: true);
 
+  final overlay = PlatformOverlayController();
+  // The share service writes finished transcripts on its own, so it needs the
+  // real folder path rather than a guess at Flutter's storage layout.
+  await overlay.setDataRoot(root.path);
+
   runApp(
     MofarreghApp(
       transcripts: JsonTranscriptStore(transcriptsDirectory),
@@ -29,7 +34,7 @@ Future<void> main() async {
       audioPicker: FilePickerAudioPicker(),
       audioStore: FileAudioStore(audioDirectory),
       keyStore: SecureKeyStore(),
-      overlay: PlatformOverlayController(),
+      overlay: overlay,
     ),
   );
 }

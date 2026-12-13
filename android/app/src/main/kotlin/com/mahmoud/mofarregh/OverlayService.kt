@@ -13,7 +13,9 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -21,23 +23,20 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import io.flutter.FlutterInjector
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.embedding.engine.dart.DartExecutor
-import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /**
  * Two jobs in one service, because Android lets a share arrive with no activity
  * on screen at all:
  *
- *  - it runs the transcription of a file shared from another app, in a headless
- *    Flutter engine, so the user never sees the app itself;
- *  - it draws the floating card over whatever app the user is in (typically
- *    WhatsApp right after sharing a voice note) and shows the state, then the
- *    text, with copy and close buttons.
+ *  - it runs the transcription of a file shared from another app, natively, so
+ *    the user never sees the app itself;
+ *  - it shows a bottom sheet over whatever app the user is in (typically
+ *    WhatsApp right after sharing a voice note) with the state, then the text,
+ *    with copy and close buttons.
  *
  * Runs as a dataSync foreground service because Android requires a service with
  * a declared type to hold a long-lived overlay, and because transcription can
@@ -48,12 +47,14 @@ class OverlayService : Service() {
     private var root: LinearLayout? = null
     private var statusView: TextView? = null
     private var bodyView: TextView? = null
+    private var sheetHeight = 0
+    private var dragStartY = 0f
 
-    private var engine: FlutterEngine? = null
-    private var workerChannel: MethodChannel? = null
     private val queue = ArrayDeque<SharedJob>()
     private var running = false
-    private var expanded = false
+    private var transcriber: NativeTranscriber? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val watchdog = Runnable { transcriber?.cancel() }
 
     private data class SharedJob(val path: String, val name: String)
 
@@ -72,20 +73,18 @@ class OverlayService : Service() {
             paths.forEachIndexed { index, path ->
                 queue.addLast(SharedJob(path, names.getOrNull(index) ?: File(path).name))
             }
-            // The card is nice to have; the transcription runs either way, and
+            // The sheet is nice to have; the transcription runs either way, and
             // the notification is there when the overlay is not allowed.
-            showOverlay()
+            showSheet()
             setBody("")
             setStatus("جاري التفريغ…")
-            startWorker()
+            dispatchNext()
             return START_NOT_STICKY
         }
 
         val text = intent?.getStringExtra(EXTRA_TEXT).orEmpty()
-        if (!showOverlay()) {
-            if (isBusy()) {
-                return START_NOT_STICKY
-            }
+        if (!showSheet()) {
+            if (isBusy()) return START_NOT_STICKY
             stopSelf()
             return START_NOT_STICKY
         }
@@ -95,8 +94,9 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         instance = null
-        removeOverlay()
-        destroyEngine()
+        mainHandler.removeCallbacks(watchdog)
+        transcriber?.cancel()
+        removeSheet()
         super.onDestroy()
     }
 
@@ -129,82 +129,103 @@ class OverlayService : Service() {
         }
     }
 
-    // ---- the floating card -------------------------------------------------
+    // ---- the bottom sheet --------------------------------------------------
 
-    private fun showOverlay(): Boolean {
+    private fun showSheet(): Boolean {
         if (!Settings.canDrawOverlays(this)) return false
         if (root != null) return true
 
         val manager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = manager
+        val screenHeight = resources.displayMetrics.heightPixels
+        sheetHeight = (screenHeight * 0.55f).toInt()
 
-        val card = LinearLayout(this).apply {
+        val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 22, 28, 18)
-            // The card speaks Arabic: lay it out right-to-left so the title,
-            // the status and the button row all start from the right.
+            // The sheet speaks Arabic: right-to-left so the title, the status
+            // and the buttons all sit where an Arabic reader expects them.
             layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(20), dp(10), dp(20), dp(18))
             background = GradientDrawable().apply {
-                cornerRadius = 34f
-                setColor(Color.parseColor("#F21F2933"))
-                setStroke(2, Color.parseColor("#334155"))
+                cornerRadii = floatArrayOf(
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    dp(24).toFloat(), dp(24).toFloat(),
+                    0f, 0f,
+                    0f, 0f,
+                )
+                setColor(Color.parseColor("#14181F"))
             }
         }
 
-        val header = TextView(this).apply {
-            text = "مُفرِّغ  ·  اسحب لفوق"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setPadding(0, 0, 0, 8)
-            forceRtl(this)
+        val handle = View(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(3).toFloat()
+                setColor(Color.parseColor("#3A4150"))
+            }
         }
+        val handleParams = LinearLayout.LayoutParams(dp(44), dp(5))
+        handleParams.gravity = Gravity.CENTER_HORIZONTAL
+        handleParams.topMargin = dp(4)
+        sheet.addView(handle, handleParams)
 
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, dp(6))
+        }
+        header.addView(TextView(this).apply {
+            text = "مُفرَّغ"
+            setTextColor(Color.WHITE)
+            textSize = 21f
+            gravity = Gravity.CENTER_HORIZONTAL
+            forceRtl(this)
+        })
         statusView = TextView(this).apply {
             setTextColor(Color.parseColor("#7DD3C0"))
-            textSize = 12f
-            setPadding(0, 0, 0, 6)
+            textSize = 13f
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
             forceRtl(this)
         }
+        header.addView(statusView)
+        sheet.addView(header)
 
         bodyView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 13f
-            maxLines = COMPACT_LINES
+            textSize = 15f
             setTextIsSelectable(true)
+            setLineSpacing(dp(4).toFloat(), 1f)
             // The transcript is Arabic, but it can start with a Latin word or a
             // number, so let the first strong character decide the direction.
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
             textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(bodyView)
+        }
+        sheet.addView(
+            scroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
 
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            gravity = Gravity.START
-            setPadding(0, 12, 0, 0)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
         }
-
-        val copyButton = Button(this).apply {
+        buttons.addView(Button(this).apply {
             text = "نسخ"
             setOnClickListener { copyBody() }
-        }
-        val closeButton = Button(this).apply {
+        })
+        buttons.addView(Button(this).apply {
             text = "قفل"
-            setOnClickListener {
-                if (isBusy()) {
-                    removeOverlay()
-                } else {
-                    stopSelf()
-                }
-            }
-        }
-        buttons.addView(copyButton)
-        buttons.addView(closeButton)
+            setOnClickListener { dismissSheet() }
+        })
+        sheet.addView(buttons)
 
-        card.addView(header)
-        card.addView(statusView)
-        card.addView(bodyView)
-        card.addView(buttons)
+        // Dragging the header down closes the sheet, like a real bottom sheet.
+        header.setOnTouchListener { _, event -> handleDrag(event) }
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -213,27 +234,24 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            sheetHeight,
             type,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            // Sits at the bottom, just above the navigation bar, so it never
-            // covers the chat the user is reading.
             gravity = Gravity.BOTTOM or Gravity.START
-            x = dp(8)
-            y = bottomInset()
+            x = 0
+            y = 0
         }
 
-        // Drag the header up to read the whole transcript, down to fold it back
-        // into the compact card.
-        header.setOnTouchListener { _, event -> handleDrag(event, params, card) }
-
         return try {
-            manager.addView(card, params)
-            root = card
+            // Slide up from below the screen edge.
+            sheet.translationY = sheetHeight.toFloat()
+            manager.addView(sheet, params)
+            sheet.animate().translationY(0f).setDuration(260).start()
+            root = sheet
             true
         } catch (error: Exception) {
             root = null
@@ -241,39 +259,23 @@ class OverlayService : Service() {
         }
     }
 
-    private var dragStartY = 0
-    private var dragStartTouch = 0f
-    private var dragMoved = false
-
-    private fun handleDrag(
-        event: MotionEvent,
-        params: WindowManager.LayoutParams,
-        card: View,
-    ): Boolean {
+    private fun handleDrag(event: MotionEvent): Boolean {
+        val view = root ?: return false
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
-                dragStartY = params.y
-                dragStartTouch = event.rawY
-                dragMoved = false
+                dragStartY = event.rawY
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val delta = dragStartTouch - event.rawY
-                if (Math.abs(delta) > dp(6)) dragMoved = true
-                if (delta > dp(36) && !expanded) {
-                    setExpanded(true)
-                } else if (delta < dp(8) && expanded) {
-                    setExpanded(false)
-                }
-                params.y = clampY(dragStartY + delta.toInt(), card)
-                windowManager?.updateViewLayout(card, params)
+                val delta = event.rawY - dragStartY
+                view.translationY = maxOf(0f, delta)
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (!dragMoved) {
-                    setExpanded(!expanded)
-                    params.y = clampY(params.y, card)
-                    windowManager?.updateViewLayout(card, params)
+                if (view.translationY > sheetHeight * 0.25f) {
+                    dismissSheet()
+                } else {
+                    view.animate().translationY(0f).setDuration(180).start()
                 }
                 return true
             }
@@ -281,62 +283,32 @@ class OverlayService : Service() {
         return false
     }
 
-    private fun setExpanded(value: Boolean) {
-        expanded = value
-        bodyView?.maxLines = if (value) EXPANDED_LINES else COMPACT_LINES
+    /** Slides the sheet away. A running job keeps going without it. */
+    private fun dismissSheet() {
+        val view = root ?: return
+        view.animate().translationY(sheetHeight.toFloat()).setDuration(200).start()
+        mainHandler.postDelayed(
+            {
+                removeSheet()
+                if (!isBusy()) stopSelf()
+            },
+            200,
+        )
     }
 
-    /** Keeps the card above the navigation bar and below the top of the screen. */
-    private fun clampY(proposed: Int, card: View): Int {
-        val screen = resources.displayMetrics.heightPixels
-        val cardHeight = if (card.height > 0) card.height else dp(180)
-        val lowest = bottomInset()
-        val highest = (screen * 0.55f).toInt() - cardHeight
-        return proposed.coerceIn(lowest, maxOf(lowest, highest))
+    private fun removeSheet() {
+        val view = root ?: return
+        root = null
+        try {
+            windowManager?.removeView(view)
+        } catch (error: Exception) {
+            // Already detached.
+        }
     }
 
-    private fun bottomInset(): Int {
-        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        val navBar = if (id > 0) resources.getDimensionPixelSize(id) else 0
-        return navBar + dp(12)
-    }
-
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     // ---- the transcription worker ------------------------------------------
-
-    private fun startWorker() {
-        if (engine != null) {
-            dispatchNext()
-            return
-        }
-        val loader = FlutterInjector.instance().flutterLoader()
-        loader.startInitialization(applicationContext)
-        loader.ensureInitializationComplete(applicationContext, null)
-
-        val created = FlutterEngine(applicationContext)
-        workerChannel = MethodChannel(created.dartExecutor.binaryMessenger, WORKER_CHANNEL)
-            .also { channel ->
-                channel.setMethodCallHandler { call, result ->
-                    when (call.method) {
-                        "ready" -> {
-                            result.success(null)
-                            dispatchNext()
-                        }
-                        "progress" -> {
-                            setStatus(call.argument<String>("text").orEmpty())
-                            result.success(null)
-                        }
-                        else -> result.notImplemented()
-                    }
-                }
-            }
-        created.dartExecutor.executeDartEntrypoint(
-            DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "shareWorkerMain"),
-        )
-        engine = created
-    }
 
     private fun dispatchNext() {
         if (running) return
@@ -345,84 +317,82 @@ class OverlayService : Service() {
             finishWork()
             return
         }
-        val channel = workerChannel
-        if (channel == null) {
-            finishWork()
-            return
-        }
         running = true
         setStatus("جاري التفريغ…")
-        channel.invokeMethod(
-            "transcribe",
-            mapOf("path" to job.path, "name" to job.name),
-            object : MethodChannel.Result {
-                override fun success(result: Any?) {
-                    val map = result as? Map<*, *>
-                    val text = (map?.get("text") as? String).orEmpty()
-                    val error = map?.get("error") as? String
-                    when {
-                        text.isNotEmpty() -> {
-                            setBody(text)
-                            setStatus("")
-                        }
-                        !error.isNullOrEmpty() -> setStatus(error)
-                        else -> setStatus("التفريغ ما كملش — افتح التطبيق")
-                    }
-                    afterJob(job)
-                }
 
-                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-                    setStatus("فشل: ${errorMessage ?: errorCode}")
-                    afterJob(job)
-                }
+        val worker = NativeTranscriber(applicationContext) { text ->
+            mainHandler.post { setStatus(text) }
+        }
+        transcriber = worker
+        // A share must never sit on "جاري" forever: after this the request is
+        // dropped and the sheet says what happened.
+        mainHandler.postDelayed(watchdog, JOB_TIMEOUT_MS)
 
-                override fun notImplemented() {
-                    setStatus("مش قادر أبدأ التفريغ")
+        Thread {
+            try {
+                val text = worker.transcribe(job.path, job.name)
+                mainHandler.post {
+                    mainHandler.removeCallbacks(watchdog)
+                    setBody(text)
+                    setStatus("")
                     afterJob(job)
                 }
-            },
-        )
+            } catch (error: TranscribeException) {
+                mainHandler.post {
+                    mainHandler.removeCallbacks(watchdog)
+                    setError(error.message ?: "التفريغ ما كملش")
+                    afterJob(job)
+                }
+            } catch (error: Exception) {
+                mainHandler.post {
+                    mainHandler.removeCallbacks(watchdog)
+                    setError("خطأ غير متوقع: ${error.message ?: error.javaClass.simpleName}")
+                    afterJob(job)
+                }
+            }
+        }.start()
     }
 
     private fun afterJob(job: SharedJob) {
         File(job.path).delete()
+        transcriber = null
         running = false
         dispatchNext()
     }
 
     private fun finishWork() {
-        destroyEngine()
-        // With no card on screen there is nothing left to show: end the
-        // foreground service and its notification. With a card, keep it up
+        // With no sheet on screen there is nothing left to show: end the
+        // foreground service and its notification. With a sheet, keep it up
         // until the user closes it.
         if (root == null) stopSelf()
     }
 
-    private fun destroyEngine() {
-        engine?.destroy()
-        engine = null
-        workerChannel = null
-    }
-
     private fun isBusy(): Boolean = running || queue.isNotEmpty()
 
-    // ---- card contents -----------------------------------------------------
+    // ---- sheet contents ----------------------------------------------------
 
     private fun setBody(text: String) {
         bodyView?.text = text
         if (text.isEmpty()) {
+            statusView?.setTextColor(Color.parseColor("#7DD3C0"))
             statusView?.text = rtlText("جاري التفريغ…")
         }
     }
 
     private fun setStatus(text: String) {
+        statusView?.setTextColor(Color.parseColor("#7DD3C0"))
+        statusView?.text = rtlText(text)
+    }
+
+    private fun setError(text: String) {
+        statusView?.setTextColor(Color.parseColor("#F87171"))
         statusView?.text = rtlText(text)
     }
 
     /**
      * Pins a view to right-to-left. Without this the platform guesses the
      * direction from the first character, which is what reversed the Arabic in
-     * the card header.
+     * the sheet header.
      */
     private fun forceRtl(view: TextView) {
         view.textDirection = View.TEXT_DIRECTION_RTL
@@ -431,8 +401,7 @@ class OverlayService : Service() {
 
     /**
      * Keeps digits, percentages and Latin fragments in their own left-to-right
-     * run inside an Arabic line, so "45%" does not come out as "%45" and a
-     * timestamp does not jump to the wrong end of the string.
+     * run inside an Arabic line, so "45%" does not come out as "%45".
      */
     private fun rtlText(text: String): String {
         if (text.isEmpty()) return text
@@ -449,26 +418,13 @@ class OverlayService : Service() {
         Toast.makeText(this, "النص اتنسخ", Toast.LENGTH_SHORT).show()
     }
 
-    private fun removeOverlay() {
-        val view = root ?: return
-        try {
-            windowManager?.removeView(view)
-        } catch (_: Exception) {
-            // Already detached.
-        }
-        root = null
-        expanded = false
-    }
-
     companion object {
         const val EXTRA_TEXT = "text"
         const val EXTRA_PATHS = "paths"
         const val EXTRA_NAMES = "names"
         private const val CHANNEL_ID = "mofarregh_overlay"
         private const val NOTIFICATION_ID = 4711
-        private const val WORKER_CHANNEL = "mofarregh/worker"
-        private const val COMPACT_LINES = 3
-        private const val EXPANDED_LINES = 14
+        private const val JOB_TIMEOUT_MS = 12L * 60 * 1000
 
         @Volatile
         private var instance: OverlayService? = null
@@ -478,14 +434,14 @@ class OverlayService : Service() {
         }
 
         /**
-         * Hides the card. A running transcription keeps going without it, so a
+         * Hides the sheet. A running transcription keeps going without it, so a
          * stray hide from the app never kills a job the user started by
          * sharing a file.
          */
         fun requestHide(context: Context) {
             val service = instance
             if (service != null && service.isBusy()) {
-                service.removeOverlay()
+                service.dismissSheet()
             } else {
                 context.stopService(Intent(context, OverlayService::class.java))
             }

@@ -86,13 +86,13 @@ class _PermissionSetupPageState extends State<PermissionSetupPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('تشغيل الطبقة العائمة')),
+      appBar: AppBar(title: const Text('إعداد أول مرة — خطوة ٢ من ٢: الصلاحيات')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
           Text(
-            'عشان تشوف النص فوق واتساب وانت لسه فيه، التطبيق محتاج 3 صلاحيات. '
-            'كل واحدة ليها سبب، ومش بيستخدمها في حاجة تانية.',
+            'دلوقتي صلاحيات الكارت اللي بيظهر فوق واتساب وانت لسه فيه. '
+            'دي آخر خطوة، والتطبيق مش هيسأل تاني بعدها.',
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: 16),
@@ -126,7 +126,8 @@ class _PermissionSetupPageState extends State<PermissionSetupPage> {
           ),
           const SizedBox(height: 10),
           Text(
-            'لو رجعت من غير ما تفعّل، التفريغ هيكمل عادي في شاشة التطبيق.',
+            'لو رجعت من غير ما تفعّل، التفريغ هيكمل عادي وهتلاقيه في القائمة، '
+            'بس الكارت مش هيظهر فوق واتساب.',
             style: theme.textTheme.bodySmall,
           ),
         ],

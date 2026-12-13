@@ -56,6 +56,22 @@ class MainActivity : FlutterActivity() {
                             OverlayService.requestHide(this)
                             result.success(null)
                         }
+                        // The share service transcribes without a Dart engine,
+                        // so it needs the key and the data folder natively.
+                        "storeKey" -> {
+                            WorkerKeyStore.save(this, call.argument<String>("key").orEmpty())
+                            result.success(null)
+                        }
+                        "setDataRoot" -> {
+                            getSharedPreferences(SHARE_PREFS, Context.MODE_PRIVATE)
+                                .edit()
+                                .putString(
+                                    NativeTranscriber.KEY_DATA_ROOT,
+                                    call.argument<String>("path").orEmpty(),
+                                )
+                                .apply()
+                            result.success(null)
+                        }
                         else -> result.notImplemented()
                     }
                 }
@@ -115,6 +131,7 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val OVERLAY_CHANNEL = "mofarregh/overlay"
+        const val SHARE_PREFS = "share_permissions"
         const val NOTIFICATION_REQUEST = 4712
     }
 }

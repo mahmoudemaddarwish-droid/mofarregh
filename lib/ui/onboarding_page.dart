@@ -90,7 +90,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('إعداد أول مرة')),
+      appBar: AppBar(title: const Text('إعداد أول مرة — خطوة ١ من ٢: المفتاح')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         child: Column(

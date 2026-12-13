@@ -51,7 +51,6 @@ class _HomePageState extends State<HomePage> {
   AppSettings _settings = const AppSettings();
   bool _loading = true;
   bool _needsOnboarding = false;
-  bool _overlayReady = true;
 
   TranscriptionEngine get _engine =>
       (widget.engineBuilder ?? buildEngine)(_settings);
@@ -71,19 +70,34 @@ class _HomePageState extends State<HomePage> {
       openaiApiKey: openAiKey,
     );
     final items = await widget.transcripts.list();
-    final overlayReady = await widget.overlay.canDraw();
     if (!mounted) return;
     setState(() {
       _settings = settings;
       _items = items;
       _loading = false;
       _needsOnboarding = geminiKey.trim().isEmpty;
-      _overlayReady = overlayReady;
     });
+    if (!_needsOnboarding && !settings.setupDone) {
+      await _runFirstRunSetup();
+    }
+  }
+
+  /// One setup, once: the key first (the onboarding screen), then the three
+  /// Android permissions on a single screen. After this the app never asks
+  /// again, whether or not every permission was granted.
+  Future<void> _runFirstRunSetup() async {
+    await showPermissionSetup(context, widget.overlay);
+    final done = _settings.copyWith(setupDone: true);
+    await widget.settingsStore.save(done);
+    if (!mounted) return;
+    setState(() => _settings = done);
   }
 
   Future<void> _completeOnboarding(String key) async {
     await widget.keyStore.writeGeminiKey(key);
+    // The share service has no Dart engine, so it keeps its own copy of the
+    // key, encrypted with a key that lives in the Android Keystore.
+    await widget.overlay.storeWorkerKey(key);
     if (!mounted) return;
     setState(() {
       _settings = _settings.copyWith(
@@ -92,6 +106,7 @@ class _HomePageState extends State<HomePage> {
       );
       _needsOnboarding = false;
     });
+    await _runFirstRunSetup();
   }
 
   Future<void> _openSettings() async {
@@ -333,21 +348,10 @@ class _HomePageState extends State<HomePage> {
           ? _EmptyState(onPick: _startNewTranscription)
           : ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-              itemCount: _items.length + (_overlayReady ? 0 : 1),
+              itemCount: _items.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                if (!_overlayReady && index == 0) {
-                  return _OverlayBanner(
-                    onEnable: () async {
-                      await showPermissionSetup(context, widget.overlay);
-                      if (!mounted) return;
-                      final ready = await widget.overlay.canDraw();
-                      if (!mounted) return;
-                      setState(() => _overlayReady = ready);
-                    },
-                  );
-                }
-                final item = _items[index - (_overlayReady ? 0 : 1)];
+                final item = _items[index];
                 return Card(
                   child: ListTile(
                     shape: RoundedRectangleBorder(
@@ -370,35 +374,6 @@ class _HomePageState extends State<HomePage> {
                 );
               },
             ),
-    );
-  }
-}
-
-class _OverlayBanner extends StatelessWidget {
-  const _OverlayBanner({required this.onEnable});
-
-  final VoidCallback onEnable;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Icon(Icons.picture_in_picture_alt_outlined, color: theme.colorScheme.primary),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                'فعّل الطبقة العائمة عشان تشوف النص فوق واتساب.',
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-            TextButton(onPressed: onEnable, child: const Text('فعّل')),
-          ],
-        ),
-      ),
     );
   }
 }
