@@ -44,6 +44,7 @@ class _FakeAudioStore implements AudioStore {
 
 class _FakeOverlay implements OverlayController {
   final List<String> messages = [];
+  final List<String> workerKeys = [];
   bool shown = false;
   bool hidden = false;
 
@@ -82,7 +83,7 @@ class _FakeOverlay implements OverlayController {
   Future<void> setDataRoot(String path) async {}
 
   @override
-  Future<void> storeWorkerKey(String key) async {}
+  Future<void> storeWorkerKey(String key) async => workerKeys.add(key);
 }
 
 class _FakeEngine implements TranscriptionEngine {
@@ -283,6 +284,22 @@ void main() {
     final saved = await transcripts.list();
     expect(saved.single.status, TranscriptStatus.failed);
     expect(saved.single.error, contains('المفتاح مرفوض'));
+  });
+
+  testWidgets('a key saved before this version is handed to the service on launch', (
+    tester,
+  ) async {
+    // The share service cannot read secure storage, so an install that already
+    // had a key (from an older version) must sync it the first time the app
+    // opens rather than only when the user saves it again.
+    final overlay = _FakeOverlay();
+    await pumpApp(
+      tester,
+      const AppSettings(geminiApiKey: 'key-from-an-older-install'),
+      overlay: overlay,
+    );
+
+    expect(overlay.workerKeys, ['key-from-an-older-install']);
   });
 
   testWidgets('the floating card follows the transcription', (tester) async {
