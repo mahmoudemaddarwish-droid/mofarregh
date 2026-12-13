@@ -21,6 +21,11 @@ class TranscribeException(message: String) : Exception(message)
 /** The server asked us to come back later (rate limit, temporary failure). */
 class RetryableException(val userMessage: String) : Exception(userMessage)
 
+/** What one generation call came back with. */
+data class Generation(val text: String, val finishReason: String) {
+    val truncated: Boolean get() = finishReason == "MAX_TOKENS"
+}
+
 /**
  * Transcribes one shared recording without any Dart engine: the whole job runs
  * here, in the foreground service, so it works even though the app never opens.
@@ -108,13 +113,12 @@ class NativeTranscriber(
         saveRecord(transcriptsDirectory, record)
 
         try {
-            val text = run(apiKey, audioFile, settings)
-            if (text.isBlank()) {
-                throw TranscribeException("الخدمة رجّعت نص فاضي — يمكن الملف ما فيهوش كلام واضح.")
-            }
-            record.put("status", "done").put("text", text)
+            val generation = run(apiKey, audioFile, settings)
+            if (generation.text.isBlank()) throw TranscribeException(NO_SPEECH_MESSAGE)
+            record.put("status", "done").put("text", generation.text)
+            if (generation.truncated) record.put("error", TRUNCATED_NOTE)
             saveRecord(transcriptsDirectory, record)
-            return text
+            return generation.text
         } catch (error: Exception) {
             val message = when {
                 cancelled.get() -> TIMEOUT_MESSAGE
@@ -155,15 +159,36 @@ class NativeTranscriber(
         }
 
         onProgress("جاري التفريغ…")
-        var text = withRetry { generate(apiKey, audioPart, settings, prompt = null) }
-        if (text.isBlank()) {
+        var generation = requestGeneration(apiKey, audioPart, settings)
+        if (generation.text.isBlank()) {
             // Short WhatsApp voice notes sometimes come back with no text at
             // all. One more try, this time asking for the words outright.
             onProgress("بحاول تاني بمطالبة أوضح…")
-            text = withRetry { generate(apiKey, audioPart, settings, prompt = RETRY_PROMPT) }
+            generation = requestGeneration(apiKey, audioPart, settings, prompt = RETRY_PROMPT)
         }
-        if (text.isBlank()) throw TranscribeException(NO_SPEECH_MESSAGE)
-        return text
+        return generation
+    }
+
+    /**
+     * Asks for a verbatim transcript of every word, decoded greedily with a
+     * high output limit so a long lecture is not cut short.
+     *
+     * The transcribe model may reject a text part or the output limit with a
+     * 400. When that happens the request falls back once to the plain body
+     * older versions sent, so a stricter API never breaks the share flow.
+     */
+    private fun requestGeneration(
+        apiKey: String,
+        audioPart: JSONObject,
+        settings: Settings,
+        prompt: String? = BASE_PROMPT,
+    ): Generation {
+        return try {
+            withRetry { generate(apiKey, audioPart, settings, prompt, strict = true) }
+        } catch (error: TranscribeException) {
+            if (!error.message.orEmpty().startsWith("خطأ 400")) throw error
+            withRetry { generate(apiKey, audioPart, settings, null, strict = false) }
+        }
     }
 
     /**
@@ -288,7 +313,8 @@ class NativeTranscriber(
         audioPart: JSONObject,
         settings: Settings,
         prompt: String?,
-    ): String {
+        strict: Boolean,
+    ): Generation {
         val transcriptionConfig = JSONObject()
             .put("mode", if (settings.smartMode) "SMART" else "VERBATIM")
         if (settings.languageHint != "auto") {
@@ -298,15 +324,18 @@ class NativeTranscriber(
         if (prompt != null) parts.put(JSONObject().put("text", prompt))
         parts.put(audioPart)
 
+        val generationConfig = JSONObject().put("audioTranscriptionConfig", transcriptionConfig)
+        if (strict) {
+            generationConfig.put("temperature", 0)
+            generationConfig.put("maxOutputTokens", MAX_OUTPUT_TOKENS)
+        }
+
         val body = JSONObject()
             .put(
                 "contents",
                 JSONArray().put(JSONObject().put("parts", parts)),
             )
-            .put(
-                "generationConfig",
-                JSONObject().put("audioTranscriptionConfig", transcriptionConfig),
-            )
+            .put("generationConfig", generationConfig)
 
         val connection = open("$BASE/v1beta/models/$MODEL:generateContent").apply {
             requestMethod = "POST"
@@ -321,17 +350,21 @@ class NativeTranscriber(
         return parseText(readBody(connection))
     }
 
-    private fun parseText(raw: String): String {
+    private fun parseText(raw: String): Generation {
         val decoded = try {
             JSONObject(raw)
         } catch (error: Exception) {
             throw TranscribeException("رد السيرفر مش مفهوم.")
         }
         val buffer = StringBuilder()
+        var finishReason = ""
         val candidates = decoded.optJSONArray("candidates")
         if (candidates != null) {
             for (index in 0 until candidates.length()) {
                 val candidate = candidates.optJSONObject(index) ?: continue
+                if (finishReason.isEmpty()) {
+                    finishReason = candidate.optString("finishReason")
+                }
                 val content = candidate.optJSONObject("content") ?: continue
                 val parts = content.optJSONArray("parts") ?: continue
                 for (partIndex in 0 until parts.length()) {
@@ -349,7 +382,7 @@ class NativeTranscriber(
             val block = decoded.optJSONObject("promptFeedback")?.optString("blockReason")
             if (!block.isNullOrEmpty()) throw TranscribeException("الطلب اترفض: $block")
         }
-        return text
+        return Generation(text, finishReason)
     }
 
     // ---- retries -----------------------------------------------------------
@@ -550,6 +583,13 @@ class NativeTranscriber(
             "المقطع ده مش طالع منه كلام واضح — جرّب ترفعه من التطبيق، أو اتأكد إن الصوت مسموع فيه."
         const val TINY_MESSAGE = "الملف صغير جدًا (أقل من ٣ كيلو) — غالبًا مش فيه تسجيل."
         private const val MIN_BYTES = 3 * 1024
+        private const val MAX_OUTPUT_TOKENS = 65536
+        const val TRUNCATED_NOTE =
+            "النص ممكن يكون ناقص: الرد وصل للحد الأقصى للطول. جرّب تقصّ الملف لجزئين."
+        private const val BASE_PROMPT =
+            "فرّغ كل الكلام الموجود في الملف حرفيًا، بكلمات المتحدث نفسه، " +
+                "بالعامية المصرية زي ما اتقالت، من غير تلخيص ولا حذف ولا تصحيح لغوي. " +
+                "متسيبش أي جملة."
         private const val RETRY_PROMPT =
             "فرّغ الكلام اللي في الملف الصوتي ده حرفيًا. لو مفيش كلام مسموع اكتب: [مفيش كلام]"
 

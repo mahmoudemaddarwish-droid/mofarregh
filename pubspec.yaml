@@ -2,7 +2,7 @@ name: mofarregh
 description: "مُفرِّغ — تطبيق تفريغ تسجيلات المحاضرات (عربي/إنجليزي) لـ أندرويد."
 publish_to: 'none'
 
-version: 0.5.2+7
+version: 0.5.3+8
 
 environment:
   sdk: ^3.14.3
