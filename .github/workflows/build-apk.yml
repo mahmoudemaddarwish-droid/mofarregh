@@ -36,7 +36,20 @@ jobs:
       - name: Tests
         run: flutter test
 
+      - name: Decrypt the release keystore
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::KEYSTORE_PASSWORD secret is missing; the APK will be signed with the debug key and will not install over previous releases."
+            exit 0
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -in android/keystore.enc -out "$RUNNER_TEMP/release.jks" -pass env:KEYSTORE_PASSWORD
+          echo "MOFARREGH_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
       - name: Build release APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: flutter build apk --release --split-per-abi
 
       - name: Rename APKs

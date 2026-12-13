@@ -29,11 +29,32 @@ android {
         versionName = flutter.versionName
     }
 
+    // One stable key for every release, so a new version installs over the old
+    // one instead of clashing. The keystore is committed encrypted
+    // (android/keystore.enc); CI decrypts it with the KEYSTORE_PASSWORD secret.
+    // Without that secret (a local build) we fall back to the debug key.
+    val releaseKeystorePath: String? = System.getenv("MOFARREGH_KEYSTORE")
+    val releaseKeystorePassword: String? = System.getenv("KEYSTORE_PASSWORD")
+    val hasReleaseKey = releaseKeystorePath != null && releaseKeystorePassword != null
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = System.getenv("KEYSTORE_ALIAS") ?: "mofarregh"
+                keyPassword = releaseKeystorePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
