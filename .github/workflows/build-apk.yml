@@ -6,6 +6,10 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+# Needed so the tag build can create the GitHub Release and upload the APKs.
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
