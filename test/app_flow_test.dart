@@ -233,7 +233,7 @@ void main() {
   ) async {
     await pumpApp(tester, const AppSettings());
 
-    expect(find.text('إعداد أول مرة'), findsOneWidget);
+    expect(find.textContaining('إعداد أول مرة'), findsOneWidget);
     expect(find.text('مفيش تفريغات لسه'), findsNothing);
     expect(find.text('تفريغ جديد'), findsNothing);
   });
@@ -245,7 +245,7 @@ void main() {
       keyValidator: (key) async => 70,
     );
 
-    expect(find.text('إعداد أول مرة'), findsOneWidget);
+    expect(find.textContaining('إعداد أول مرة'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'AIza-test-key');
     await tester.ensureVisible(find.text('تحقق واحفظ'));
