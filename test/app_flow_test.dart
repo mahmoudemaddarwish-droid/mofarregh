@@ -11,7 +11,6 @@ import 'package:mofarregh/models/transcript.dart';
 import 'package:mofarregh/services/audio_picker.dart';
 import 'package:mofarregh/services/audio_store.dart';
 import 'package:mofarregh/services/overlay_controller.dart';
-import 'package:mofarregh/services/share_source.dart';
 import 'package:mofarregh/services/transcription_engine.dart';
 
 class _FakePicker implements AudioPicker {
@@ -41,18 +40,6 @@ class _FakeAudioStore implements AudioStore {
 
   @override
   Future<void> delete(String path) async => saved.remove(path);
-}
-
-class _FakeShareSource implements ShareSource {
-  _FakeShareSource(this.initial);
-
-  final List<PickedAudio> initial;
-
-  @override
-  Future<List<PickedAudio>> initialShare() async => initial;
-
-  @override
-  Stream<PickedAudio> shares() => const Stream.empty();
 }
 
 class _FakeOverlay implements OverlayController {
@@ -162,7 +149,6 @@ void main() {
     WidgetTester tester,
     AppSettings settings, {
     TranscriptionEngine? customEngine,
-    ShareSource shareSource = const NoShareSource(),
     Future<int> Function(String key)? keyValidator,
     OverlayController? overlay,
   }) async {
@@ -178,7 +164,6 @@ void main() {
         audioStore: audioStore,
         keyStore: keyStore,
         keyValidator: keyValidator,
-        shareSource: shareSource,
         overlay: overlay ?? const NoOverlayController(),
         engineBuilder: (settings, {client}) => customEngine ?? engine,
       ),
@@ -284,29 +269,6 @@ void main() {
     final saved = await transcripts.list();
     expect(saved.single.status, TranscriptStatus.failed);
     expect(saved.single.error, contains('المفتاح مرفوض'));
-  });
-
-  testWidgets('a file shared into the app opens the confirm sheet', (
-    tester,
-  ) async {
-    await pumpApp(
-      tester,
-      const AppSettings(geminiApiKey: 'test-key'),
-      shareSource: _FakeShareSource(const [
-        PickedAudio(path: '/shared/voice-note.ogg', name: 'voice-note.ogg', bytes: 900),
-      ]),
-    );
-
-    expect(find.text('تفريغ الملف المشترك'), findsOneWidget);
-    expect(find.text('voice-note.ogg'), findsOneWidget);
-
-    await tester.tap(find.text('ابدأ التفريغ'));
-    await _settle(tester);
-
-    final saved = await transcripts.list();
-    expect(saved, hasLength(1));
-    expect(saved.single.status, TranscriptStatus.done);
-    expect(engine.calls, 1);
   });
 
   testWidgets('the floating card follows the transcription', (tester) async {

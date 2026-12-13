@@ -32,6 +32,17 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+        </activity>
+        <!-- The share target is not a screen: a transparent activity that copies
+             the file, starts the transcription service and closes itself, so
+             the app never opens over the chat the user is in. -->
+        <activity
+            android:name=".ShareReceiverActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode">
             <!-- Share target: WhatsApp voice notes come as audio/ogg (sometimes
                  with "; codecs=opus"), forwarded files as application/ogg or
                  application/octet-stream. -->

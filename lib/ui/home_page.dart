@@ -12,7 +12,6 @@ import '../services/audio_picker.dart';
 import '../services/audio_store.dart';
 import '../services/engine_factory.dart';
 import '../services/overlay_controller.dart';
-import '../services/share_source.dart';
 import '../services/transcription_engine.dart';
 import '../util/audio_format.dart';
 import '../util/format.dart';
@@ -29,7 +28,6 @@ class HomePage extends StatefulWidget {
     required this.audioPicker,
     required this.audioStore,
     required this.keyStore,
-    this.shareSource = const NoShareSource(),
     this.keyValidator,
     this.overlay = const NoOverlayController(),
     this.engineBuilder,
@@ -40,7 +38,6 @@ class HomePage extends StatefulWidget {
   final AudioPicker audioPicker;
   final AudioStore audioStore;
   final KeyStore keyStore;
-  final ShareSource shareSource;
   final Future<int> Function(String key)? keyValidator;
   final OverlayController overlay;
   final EngineBuilder? engineBuilder;
@@ -62,14 +59,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    _boot();
-  }
-
-  /// Settings must be loaded before anything asks for a key or an engine, so a
-  /// share that launches the app cannot land on a disabled confirm sheet.
-  Future<void> _boot() async {
-    await _load();
-    await _listenForShares();
+    _load();
   }
 
   Future<void> _load() async {
@@ -102,38 +92,6 @@ class _HomePageState extends State<HomePage> {
       );
       _needsOnboarding = false;
     });
-  }
-
-  /// Audio shared from WhatsApp or another app: confirm quickly (every run
-  /// costs money), then import it the same way as a picked file.
-  Future<void> _listenForShares() async {
-    final initial = await widget.shareSource.initialShare();
-    for (final audio in initial) {
-      await _confirmShared(audio);
-    }
-    widget.shareSource.shares().listen(_confirmShared);
-  }
-
-  Future<void> _confirmShared(PickedAudio audio) async {
-    if (!mounted) return;
-    final language = await _askForLanguage(
-      title: 'تفريغ الملف المشترك',
-      subtitle: audio.name,
-    );
-    if (language == null || !mounted) return;
-
-    // First share: ask for the floating-card permissions right away, then keep
-    // going without sending the user back to the list.
-    if (!await widget.overlay.canDraw()) {
-      if (!mounted) return;
-      await showPermissionSetup(context, widget.overlay);
-      if (!mounted) return;
-      final ready = await widget.overlay.canDraw();
-      if (!mounted) return;
-      setState(() => _overlayReady = ready);
-    }
-
-    await _importPicked(audio, language);
   }
 
   Future<void> _openSettings() async {

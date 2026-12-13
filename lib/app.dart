@@ -7,7 +7,6 @@ import 'services/audio_picker.dart';
 import 'services/audio_store.dart';
 import 'services/engine_factory.dart';
 import 'services/overlay_controller.dart';
-import 'services/share_source.dart';
 import 'ui/home_page.dart';
 import 'ui/theme.dart';
 
@@ -19,7 +18,6 @@ class MofarreghApp extends StatelessWidget {
     required this.audioPicker,
     required this.audioStore,
     required this.keyStore,
-    this.shareSource = const NoShareSource(),
     this.keyValidator,
     this.overlay = const NoOverlayController(),
     this.engineBuilder,
@@ -30,7 +28,6 @@ class MofarreghApp extends StatelessWidget {
   final AudioPicker audioPicker;
   final AudioStore audioStore;
   final KeyStore keyStore;
-  final ShareSource shareSource;
   final Future<int> Function(String key)? keyValidator;
   final OverlayController overlay;
   final EngineBuilder? engineBuilder;
@@ -50,7 +47,6 @@ class MofarreghApp extends StatelessWidget {
         audioPicker: audioPicker,
         audioStore: audioStore,
         keyStore: keyStore,
-        shareSource: shareSource,
         keyValidator: keyValidator,
         overlay: overlay,
         engineBuilder: engineBuilder,
