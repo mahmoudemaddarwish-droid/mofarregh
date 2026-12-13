@@ -28,8 +28,10 @@ class JsonSettingsStore implements SettingsStore {
   @override
   Future<void> save(AppSettings settings) async {
     await file.parent.create(recursive: true);
+    // API keys are secrets: they live in the keystore, never in this file.
+    final onDisk = settings.copyWith(geminiApiKey: '', openaiApiKey: '');
     final tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(jsonEncode(settings.toJson()), flush: true);
+    await tmp.writeAsString(jsonEncode(onDisk.toJson()), flush: true);
     await tmp.rename(file.path);
   }
 }

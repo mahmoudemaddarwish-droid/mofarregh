@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../data/key_store.dart';
 import '../data/settings_store.dart';
 import '../data/transcript_store.dart';
 import '../models/settings.dart';
@@ -14,6 +15,7 @@ import '../services/share_source.dart';
 import '../services/transcription_engine.dart';
 import '../util/audio_format.dart';
 import '../util/format.dart';
+import 'onboarding_page.dart';
 import 'settings_page.dart';
 import 'transcript_page.dart';
 
@@ -24,7 +26,9 @@ class HomePage extends StatefulWidget {
     required this.settingsStore,
     required this.audioPicker,
     required this.audioStore,
+    required this.keyStore,
     this.shareSource = const NoShareSource(),
+    this.keyValidator,
     this.engineBuilder,
   });
 
@@ -32,7 +36,9 @@ class HomePage extends StatefulWidget {
   final SettingsStore settingsStore;
   final AudioPicker audioPicker;
   final AudioStore audioStore;
+  final KeyStore keyStore;
   final ShareSource shareSource;
+  final Future<int> Function(String key)? keyValidator;
   final EngineBuilder? engineBuilder;
 
   @override
@@ -43,6 +49,7 @@ class _HomePageState extends State<HomePage> {
   List<Transcript> _items = const [];
   AppSettings _settings = const AppSettings();
   bool _loading = true;
+  bool _needsOnboarding = false;
 
   TranscriptionEngine get _engine =>
       (widget.engineBuilder ?? buildEngine)(_settings);
@@ -61,13 +68,32 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _load() async {
-    final settings = await widget.settingsStore.load();
+    final stored = await widget.settingsStore.load();
+    final geminiKey = await widget.keyStore.readGeminiKey();
+    final openAiKey = await widget.keyStore.readOpenAiKey();
+    final settings = stored.copyWith(
+      geminiApiKey: geminiKey,
+      openaiApiKey: openAiKey,
+    );
     final items = await widget.transcripts.list();
     if (!mounted) return;
     setState(() {
       _settings = settings;
       _items = items;
       _loading = false;
+      _needsOnboarding = geminiKey.trim().isEmpty;
+    });
+  }
+
+  Future<void> _completeOnboarding(String key) async {
+    await widget.keyStore.writeGeminiKey(key);
+    if (!mounted) return;
+    setState(() {
+      _settings = _settings.copyWith(
+        geminiApiKey: key,
+        engineId: EngineIds.gemini,
+      );
+      _needsOnboarding = false;
     });
   }
 
@@ -99,7 +125,14 @@ class _HomePageState extends State<HomePage> {
       ),
     );
     if (updated != null) {
-      setState(() => _settings = updated);
+      await widget.settingsStore.save(updated);
+      await widget.keyStore.writeGeminiKey(updated.geminiApiKey);
+      await widget.keyStore.writeOpenAiKey(updated.openaiApiKey);
+      if (!mounted) return;
+      setState(() {
+        _settings = updated;
+        _needsOnboarding = updated.geminiApiKey.trim().isEmpty;
+      });
     }
   }
 
@@ -299,13 +332,21 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _startNewTranscription,
-        icon: const Icon(Icons.add),
-        label: const Text('تفريغ جديد'),
-      ),
+      // No importing until the user's own key is in place.
+      floatingActionButton: _loading || _needsOnboarding
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _startNewTranscription,
+              icon: const Icon(Icons.add),
+              label: const Text('تفريغ جديد'),
+            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _needsOnboarding
+          ? OnboardingPage(
+              onSubmit: _completeOnboarding,
+              validator: widget.keyValidator,
+            )
           : _items.isEmpty
           ? _EmptyState(onPick: _startNewTranscription)
           : ListView.separated(

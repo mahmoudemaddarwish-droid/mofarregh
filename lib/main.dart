@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
+import 'data/key_store.dart';
 import 'data/settings_store.dart';
 import 'data/transcript_store.dart';
 import 'services/audio_picker.dart';
@@ -27,6 +28,7 @@ Future<void> main() async {
       settingsStore: JsonSettingsStore(File(p.join(root.path, 'settings.json'))),
       audioPicker: FilePickerAudioPicker(),
       audioStore: FileAudioStore(audioDirectory),
+      keyStore: SecureKeyStore(),
       shareSource: PlatformShareSource(),
     ),
   );

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'data/key_store.dart';
 import 'data/settings_store.dart';
 import 'data/transcript_store.dart';
 import 'services/audio_picker.dart';
@@ -16,7 +17,9 @@ class MofarreghApp extends StatelessWidget {
     required this.settingsStore,
     required this.audioPicker,
     required this.audioStore,
+    required this.keyStore,
     this.shareSource = const NoShareSource(),
+    this.keyValidator,
     this.engineBuilder,
   });
 
@@ -24,7 +27,9 @@ class MofarreghApp extends StatelessWidget {
   final SettingsStore settingsStore;
   final AudioPicker audioPicker;
   final AudioStore audioStore;
+  final KeyStore keyStore;
   final ShareSource shareSource;
+  final Future<int> Function(String key)? keyValidator;
   final EngineBuilder? engineBuilder;
 
   @override
@@ -41,7 +46,9 @@ class MofarreghApp extends StatelessWidget {
         settingsStore: settingsStore,
         audioPicker: audioPicker,
         audioStore: audioStore,
+        keyStore: keyStore,
         shareSource: shareSource,
+        keyValidator: keyValidator,
         engineBuilder: engineBuilder,
       ),
     );

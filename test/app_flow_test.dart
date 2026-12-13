@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mofarregh/app.dart';
+import 'package:mofarregh/data/key_store.dart';
 import 'package:mofarregh/data/settings_store.dart';
 import 'package:mofarregh/data/transcript_store.dart';
 import 'package:mofarregh/models/settings.dart';
@@ -110,11 +111,13 @@ void main() {
   late InMemoryTranscriptStore transcripts;
   late _FakeEngine engine;
   late _FakeAudioStore audioStore;
+  late InMemoryKeyStore keyStore;
 
   setUp(() {
     transcripts = InMemoryTranscriptStore();
     engine = _FakeEngine();
     audioStore = _FakeAudioStore();
+    keyStore = InMemoryKeyStore();
   });
 
   Future<void> pumpApp(
@@ -122,13 +125,20 @@ void main() {
     AppSettings settings, {
     TranscriptionEngine? customEngine,
     ShareSource shareSource = const NoShareSource(),
+    Future<int> Function(String key)? keyValidator,
   }) async {
+    keyStore = InMemoryKeyStore(
+      gemini: settings.geminiApiKey,
+      openAi: settings.openaiApiKey,
+    );
     await tester.pumpWidget(
       MofarreghApp(
         transcripts: transcripts,
         settingsStore: InMemorySettingsStore(settings),
         audioPicker: _FakePicker('/picked/lecture.mp3'),
         audioStore: audioStore,
+        keyStore: keyStore,
+        keyValidator: keyValidator,
         shareSource: shareSource,
         engineBuilder: (settings, {client}) => customEngine ?? engine,
       ),
@@ -187,17 +197,33 @@ void main() {
     expect(saved.single.languageHint, 'ar-EG');
   });
 
-  testWidgets('without an API key the picker is blocked', (tester) async {
+  testWidgets('first run asks for the key before anything else', (
+    tester,
+  ) async {
     await pumpApp(tester, const AppSettings());
 
-    await openImportSheet(tester);
+    expect(find.text('إعداد أول مرة'), findsOneWidget);
+    expect(find.text('مفيش تفريغات لسه'), findsNothing);
+    expect(find.text('تفريغ جديد'), findsNothing);
+  });
 
-    final button = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'اختيار ملف صوتي'),
+  testWidgets('a valid key is saved and unlocks the app', (tester) async {
+    await pumpApp(
+      tester,
+      const AppSettings(),
+      keyValidator: (key) async => 70,
     );
-    expect(button.onPressed, isNull);
-    expect(find.text('محتاج تضيف مفتاح API للإعدادات الأول.'), findsOneWidget);
-    expect(engine.calls, 0);
+
+    expect(find.text('إعداد أول مرة'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'AIza-test-key');
+    await tester.ensureVisible(find.text('تحقق واحفظ'));
+    await _settle(tester);
+    await tester.tap(find.text('تحقق واحفظ'));
+    await _settle(tester);
+
+    expect(await keyStore.readGeminiKey(), 'AIza-test-key');
+    expect(find.text('مفيش تفريغات لسه'), findsOneWidget);
   });
 
   testWidgets('a failed engine shows the reason and offers a retry', (
