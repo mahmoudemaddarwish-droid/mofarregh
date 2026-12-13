@@ -1,6 +1,10 @@
 package com.mahmoud.mofarregh
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -51,6 +55,16 @@ class MainActivity : FlutterActivity() {
                 channel.setMethodCallHandler { call, result ->
                     when (call.method) {
                         "canDraw" -> result.success(Settings.canDrawOverlays(this))
+                        "canPostNotifications" -> result.success(canPostNotifications())
+                        "requestNotifications" -> {
+                            requestNotifications()
+                            result.success(null)
+                        }
+                        "isIgnoringBattery" -> result.success(isIgnoringBattery())
+                        "requestBatteryExemption" -> {
+                            requestBatteryExemption()
+                            result.success(null)
+                        }
                         "requestPermission" -> {
                             openOverlaySettings()
                             result.success(null)
@@ -71,6 +85,32 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+    }
+
+    private fun canPostNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST)
+        }
+    }
+
+    private fun isIgnoringBattery(): Boolean {
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return power.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun requestBatteryExemption() {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName"),
+        )
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
     }
 
     private fun openOverlaySettings() {
@@ -159,5 +199,6 @@ class MainActivity : FlutterActivity() {
     private companion object {
         const val SHARE_CHANNEL = "mofarregh/share"
         const val OVERLAY_CHANNEL = "mofarregh/overlay"
+        const val NOTIFICATION_REQUEST = 4712
     }
 }

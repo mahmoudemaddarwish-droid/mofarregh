@@ -67,6 +67,18 @@ class _FakeOverlay implements OverlayController {
   Future<void> requestPermission() async {}
 
   @override
+  Future<bool> canPostNotifications() async => true;
+
+  @override
+  Future<void> requestNotifications() async {}
+
+  @override
+  Future<bool> isIgnoringBattery() async => true;
+
+  @override
+  Future<void> requestBatteryExemption() async {}
+
+  @override
   Future<bool> show(String text) async {
     shown = true;
     messages.add(text);

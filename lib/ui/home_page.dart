@@ -17,6 +17,7 @@ import '../services/transcription_engine.dart';
 import '../util/audio_format.dart';
 import '../util/format.dart';
 import 'onboarding_page.dart';
+import 'permission_setup_page.dart';
 import 'settings_page.dart';
 import 'transcript_page.dart';
 
@@ -53,6 +54,7 @@ class _HomePageState extends State<HomePage> {
   AppSettings _settings = const AppSettings();
   bool _loading = true;
   bool _needsOnboarding = false;
+  bool _overlayReady = true;
 
   TranscriptionEngine get _engine =>
       (widget.engineBuilder ?? buildEngine)(_settings);
@@ -79,12 +81,14 @@ class _HomePageState extends State<HomePage> {
       openaiApiKey: openAiKey,
     );
     final items = await widget.transcripts.list();
+    final overlayReady = await widget.overlay.canDraw();
     if (!mounted) return;
     setState(() {
       _settings = settings;
       _items = items;
       _loading = false;
       _needsOnboarding = geminiKey.trim().isEmpty;
+      _overlayReady = overlayReady;
     });
   }
 
@@ -117,6 +121,18 @@ class _HomePageState extends State<HomePage> {
       subtitle: audio.name,
     );
     if (language == null || !mounted) return;
+
+    // First share: ask for the floating-card permissions right away, then keep
+    // going without sending the user back to the list.
+    if (!await widget.overlay.canDraw()) {
+      if (!mounted) return;
+      await showPermissionSetup(context, widget.overlay);
+      if (!mounted) return;
+      final ready = await widget.overlay.canDraw();
+      if (!mounted) return;
+      setState(() => _overlayReady = ready);
+    }
+
     await _importPicked(audio, language);
   }
 
@@ -359,10 +375,21 @@ class _HomePageState extends State<HomePage> {
           ? _EmptyState(onPick: _startNewTranscription)
           : ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-              itemCount: _items.length,
+              itemCount: _items.length + (_overlayReady ? 0 : 1),
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                final item = _items[index];
+                if (!_overlayReady && index == 0) {
+                  return _OverlayBanner(
+                    onEnable: () async {
+                      await showPermissionSetup(context, widget.overlay);
+                      if (!mounted) return;
+                      final ready = await widget.overlay.canDraw();
+                      if (!mounted) return;
+                      setState(() => _overlayReady = ready);
+                    },
+                  );
+                }
+                final item = _items[index - (_overlayReady ? 0 : 1)];
                 return Card(
                   child: ListTile(
                     shape: RoundedRectangleBorder(
@@ -385,6 +412,35 @@ class _HomePageState extends State<HomePage> {
                 );
               },
             ),
+    );
+  }
+}
+
+class _OverlayBanner extends StatelessWidget {
+  const _OverlayBanner({required this.onEnable});
+
+  final VoidCallback onEnable;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(Icons.picture_in_picture_alt_outlined, color: theme.colorScheme.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'فعّل الطبقة العائمة عشان تشوف النص فوق واتساب.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            TextButton(onPressed: onEnable, child: const Text('فعّل')),
+          ],
+        ),
+      ),
     );
   }
 }

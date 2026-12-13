@@ -8,6 +8,10 @@ import 'package:flutter/services.dart';
 abstract class OverlayController {
   Future<bool> canDraw();
   Future<void> requestPermission();
+  Future<bool> canPostNotifications();
+  Future<void> requestNotifications();
+  Future<bool> isIgnoringBattery();
+  Future<void> requestBatteryExemption();
   Future<bool> show(String text);
   Future<void> update(String text);
   Future<void> hide();
@@ -16,11 +20,25 @@ abstract class OverlayController {
 class NoOverlayController implements OverlayController {
   const NoOverlayController();
 
+  /// Nothing to enable when the floating card is not available on this
+  /// platform, so the permission gate and the banner stay out of the way.
   @override
-  Future<bool> canDraw() async => false;
+  Future<bool> canDraw() async => true;
 
   @override
   Future<void> requestPermission() async {}
+
+  @override
+  Future<bool> canPostNotifications() async => true;
+
+  @override
+  Future<void> requestNotifications() async {}
+
+  @override
+  Future<bool> isIgnoringBattery() async => true;
+
+  @override
+  Future<void> requestBatteryExemption() async {}
 
   @override
   Future<bool> show(String text) async => false;
@@ -57,6 +75,50 @@ class PlatformOverlayController implements OverlayController {
       // Not an Android build.
     } on PlatformException {
       // Ignore: the user can still use the in-app screen.
+    }
+  }
+
+  @override
+  Future<bool> canPostNotifications() async {
+    try {
+      return await _channel.invokeMethod<bool>('canPostNotifications') ?? true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
+  @override
+  Future<void> requestNotifications() async {
+    try {
+      await _channel.invokeMethod<void>('requestNotifications');
+    } on MissingPluginException {
+      // Ignore.
+    } on PlatformException {
+      // Ignore.
+    }
+  }
+
+  @override
+  Future<bool> isIgnoringBattery() async {
+    try {
+      return await _channel.invokeMethod<bool>('isIgnoringBattery') ?? true;
+    } on MissingPluginException {
+      return true;
+    } on PlatformException {
+      return true;
+    }
+  }
+
+  @override
+  Future<void> requestBatteryExemption() async {
+    try {
+      await _channel.invokeMethod<void>('requestBatteryExemption');
+    } on MissingPluginException {
+      // Ignore.
+    } on PlatformException {
+      // Ignore.
     }
   }
 
