@@ -137,7 +137,7 @@ class NativeTranscriber(
 
     // ---- the request -------------------------------------------------------
 
-    private fun run(apiKey: String, audio: File, settings: Settings): String {
+    private fun run(apiKey: String, audio: File, settings: Settings): Generation {
         checkCancelled()
         val mimeType = mimeTypeFor(audio.extension)
         val size = audio.length()
